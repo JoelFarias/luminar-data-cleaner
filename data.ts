@@ -1,0 +1,187 @@
+import Papa from 'papaparse';
+
+export interface Sheet {
+  name: string;
+  headers: string[];
+  rows: string[][];
+}
+
+export interface Options {
+  trim: boolean;
+  empty: boolean;
+  duplicates: boolean;
+  missing: 'keep' | 'remove' | 'mean' | 'custom';
+  value: string;
+}
+
+export const defaults: Options = {
+  trim: true,
+  empty: true,
+  duplicates: true,
+  missing: 'keep',
+  value: '',
+};
+
+export const blank = (cell: string) => !cell.trim();
+const numeric = (value: string) => Number(value.trim().replace(',', '.'));
+
+export async function readFile(file: File): Promise<Sheet> {
+  let matrix: string[][];
+  if (/\.csv$/i.test(file.name)) {
+    const parsed = Papa.parse<string[]>(await file.text(), { skipEmptyLines: true });
+    if (parsed.errors.some((error) => error.code !== 'UndetectableDelimiter')) {
+      throw new Error('Confira as aspas e os separadores do CSV e tente novamente.');
+    }
+    matrix = parsed.data;
+  } else if (/\.xlsx?$/i.test(file.name)) {
+    try {
+      const XLSX = await import('xlsx');
+      const book = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[book.SheetNames[0]], {
+        header: 1,
+        defval: '',
+        raw: true,
+      });
+      matrix = rows.map((row) =>
+        row.map((cell) => {
+          if (!(cell instanceof Date)) return String(cell);
+          const local = new Date(cell.getTime() - cell.getTimezoneOffset() * 60000);
+          return local
+            .toISOString()
+            .replace(/T00:00:00\.000Z$/, '')
+            .replace(/Z$/, '');
+        }),
+      );
+    } catch {
+      throw new Error('Não foi possível ler a primeira aba. Confira o arquivo Excel.');
+    }
+  } else {
+    throw new Error('Formato incompatível. Selecione um arquivo CSV, XLS ou XLSX.');
+  }
+  const headers = matrix[0]?.map((cell) => cell.trim());
+  if (!headers?.length || !matrix.slice(1).some((row) => row.some((cell) => !blank(cell)))) {
+    throw new Error('Inclua uma linha de cabeçalho e pelo menos uma linha de dados.');
+  }
+  if (headers.some(blank) || new Set(headers).size !== headers.length) {
+    throw new Error('Dê um nome único a cada coluna na primeira linha do arquivo.');
+  }
+  const rows = matrix.slice(1).map((row, index) => {
+    if (row.length > headers.length) {
+      throw new Error(
+        `O registro ${index + 1} tem mais campos que o cabeçalho. Confira os separadores.`,
+      );
+    }
+    while (row.length < headers.length) row.push('');
+    return row;
+  });
+  return { name: file.name, headers, rows };
+}
+
+function unique(rows: string[][]) {
+  const seen = new Set<string>();
+  return rows.filter((row) => {
+    const key = JSON.stringify(row);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function meanFill(rows: string[][], column: number) {
+  const values = rows.map((row) => row[column]).filter((value) => !blank(value));
+  if (!values.length) return '';
+  const sum = values.reduce((total, value) => total + numeric(value), 0);
+  if (!Number.isFinite(sum)) return '';
+  const mean = (sum / values.length).toFixed(2);
+  return values.some((value) => value.includes(',')) ? mean.replace('.', ',') : mean;
+}
+
+export function clean(sheet: Sheet, options: Options) {
+  let rows = sheet.rows;
+  if (options.trim) rows = rows.map((row) => row.map((cell) => cell.trim()));
+  if (options.empty) rows = rows.filter((row) => !row.every(blank));
+  if (options.missing === 'remove') rows = rows.filter((row) => !row.some(blank));
+  if (options.duplicates) rows = unique(rows);
+  if (options.missing === 'mean' || options.missing === 'custom') {
+    const fills = sheet.headers.map((_, index) =>
+      options.missing === 'mean' ? meanFill(rows, index) : options.value,
+    );
+    rows = rows.map((row) =>
+      row.map((cell, index) => (blank(cell) && fills[index] ? fills[index] : cell)),
+    );
+    if (options.duplicates) rows = unique(rows);
+  }
+  return { ...sheet, rows };
+}
+
+export function csv(sheet: Sheet) {
+  return '\uFEFF' + Papa.unparse([sheet.headers, ...sheet.rows]);
+}
+
+export function stats({ headers, rows }: Sheet) {
+  const types = headers.map((_, index) => {
+    const values = rows.map((row) => row[index]).filter((value) => !blank(value));
+    if (!values.length) return 'Vazio';
+    if (values.every((value) => Number.isFinite(numeric(value)))) return 'Número';
+    if (values.every((value) => /^\d{1,4}[-/]\d{1,2}[-/]\d{1,4}/.test(value))) return 'Data';
+    return 'Texto';
+  });
+  return {
+    types,
+    duplicates: rows.length - unique(rows).length,
+    missing: rows.reduce((total, row) => total + row.filter(blank).length, 0),
+  };
+}
+
+export function distribution(rows: string[][], column: number, type: string) {
+  const values = rows.map((row) => row[column]).filter((value) => !blank(value));
+  const frequencies = new Map<string, number>();
+  for (const value of values) frequencies.set(value, (frequencies.get(value) ?? 0) + 1);
+  const details = {
+    Preenchidos: values.length,
+    Vazios: rows.length - values.length,
+    'Valores únicos': frequencies.size,
+  };
+  if (type !== 'Número' || !values.length) {
+    const top = [...frequencies].sort((a, b) => b[1] - a[1]).slice(0, 10);
+    return { details, labels: top.map((entry) => entry[0]), counts: top.map((entry) => entry[1]) };
+  }
+  const sorted = values.map(numeric).sort((a, b) => a - b);
+  const count = sorted.length;
+  const min = sorted[0];
+  const max = sorted[count - 1];
+  const mean = sorted.reduce((a, b) => a + b, 0) / count;
+  const variance = sorted.reduce((sum, x) => sum + (x - mean) ** 2, 0) / count;
+  const quantile = (fraction: number) => {
+    const position = (count - 1) * fraction;
+    const left = sorted[Math.floor(position)];
+    return left + (sorted[Math.ceil(position)] - left) * (position % 1);
+  };
+  const q1 = quantile(0.25);
+  const q3 = quantile(0.75);
+  const iqr = q3 - q1;
+  const outliers = sorted.filter((x) => x < q1 - 1.5 * iqr || x > q3 + 1.5 * iqr).length;
+  const width = (max - min) / 10;
+  const counts = Array<number>(width ? 10 : 1).fill(0);
+  for (const x of sorted) counts[width ? Math.min(9, Math.floor((x - min) / width)) : 0]++;
+  const labels = counts.map((_, i) =>
+    width ? `${(min + i * width).toFixed(2)} – ${(min + (i + 1) * width).toFixed(2)}` : String(min),
+  );
+  return {
+    labels,
+    counts,
+    details: {
+      ...details,
+      Média: mean,
+      Mediana: quantile(0.5),
+      'Desvio padrão': Math.sqrt(variance),
+      Mínimo: min,
+      Máximo: max,
+      Q1: q1,
+      Q3: q3,
+      IQR: iqr,
+      'Possíveis outliers': outliers,
+      'Outliers (%)': (100 * outliers) / count,
+    },
+  };
+}
