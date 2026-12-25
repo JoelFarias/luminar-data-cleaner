@@ -54,7 +54,11 @@ export async function readFile(file: File): Promise<Sheet> {
         const cell = sheet[address];
         if (cell.t === 'n' && cell.z && XLSX.SSF.is_date(cell.z)) {
           const duration = /\[[hms]+\]/i.test(cell.z);
-          cell.v = XLSX.SSF.format(cell.z, cell.v, { date1904: date1904 && !duration });
+          // Include hidden time components so different timestamps remain distinct.
+          const format = !duration && cell.v % 1 && /[dy]/i.test(cell.z)
+            ? 'yyyy-mm-dd hh:mm:ss.000'
+            : cell.z;
+          cell.v = XLSX.SSF.format(format, cell.v, { date1904: date1904 && !duration });
           cell.t = 's';
         }
       }
