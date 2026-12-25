@@ -228,10 +228,11 @@ function Rules({ options, update }: { options: Options; update: (options: Option
 
 function Preview({ sheet, original }: { sheet: Sheet; original?: Sheet }) {
   const [view, setView] = useState(original ? 'Prévia' : 'Resultado');
-  const [page, setPage] = useState(0);
+  const [requestedPage, setPage] = useState(0);
   const current = view === 'Original' && original ? original : sheet;
   const summary = useMemo(() => stats(current), [current]);
   const { rows, headers } = current;
+  const page = Math.min(requestedPage, Math.max(0, Math.ceil(rows.length / 10) - 1));
   const start = page * 10;
   return (
     <section className="panel preview">
@@ -405,14 +406,7 @@ function App() {
                 )}
               </aside>
               <Preview
-                key={JSON.stringify([
-                  ready,
-                  options.trim,
-                  options.empty,
-                  options.duplicates,
-                  options.missing,
-                  options.value,
-                ])}
+                key={ready ? 'export' : 'clean'}
                 sheet={result}
                 original={ready ? undefined : source}
               />
