@@ -119,6 +119,8 @@ export function clean(sheet: Sheet, options: Options) {
 export function csv(sheet: Sheet) {
   return '\uFEFF' + Papa.unparse([sheet.headers, ...sheet.rows], {
     quotes: sheet.headers.length === 1,
+    // Preserve signed numeric values while exporting formula-like text as literals.
+    escapeFormulae: /^(?![+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?$)(?:[\t\r\n]|\s*[=+@-])/u,
   });
 }
 
