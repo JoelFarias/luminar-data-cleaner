@@ -55,11 +55,13 @@ export async function readFile(file: File): Promise<Sheet> {
         if (cell.t === 'n' && cell.z && XLSX.SSF.is_date(cell.z)) {
           const tokens = cell.z.replace(/"[^"]*"|\\.|_.|\*./g, '');
           const duration = /\[[hms]+\]/i.test(tokens);
-          // Include hidden time components so different timestamps remain distinct.
-          const format =
-            !duration && cell.v % 1 && /[dy]/i.test(tokens.replace(/\[[^\]]*\]/g, ''))
-              ? 'yyyy-mm-dd hh:mm:ss.000'
-              : cell.z;
+          // A calendar format can hide the day, year or time. In clock formats m means minutes.
+          const fields = tokens.replace(/\[[^\]]*\]/g, '');
+          const calendar = /[dy]|mmm/i.test(fields) || (/m/i.test(fields) && !/[hs]/i.test(fields));
+          let format = cell.z;
+          if (!duration && calendar) {
+            format = cell.v % 1 ? 'yyyy-mm-dd hh:mm:ss.000' : 'yyyy-mm-dd';
+          }
           // Round the entire serial before SSF formats seconds, carrying into the next minute.
           const millisecondsPerDay = 86_400_000;
           const serial = Math.round(cell.v * millisecondsPerDay) / millisecondsPerDay;
