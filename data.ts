@@ -56,10 +56,14 @@ export async function readFile(file: File): Promise<Sheet> {
           const tokens = cell.z.replace(/"[^"]*"|\\.|_.|\*./g, '');
           const duration = /\[[hms]+\]/i.test(tokens);
           // Include hidden time components so different timestamps remain distinct.
-          const format = !duration && cell.v % 1 && /[dy]/i.test(tokens.replace(/\[[^\]]*\]/g, ''))
-            ? 'yyyy-mm-dd hh:mm:ss.000'
-            : cell.z;
-          cell.v = XLSX.SSF.format(format, cell.v, { date1904: date1904 && !duration });
+          const format =
+            !duration && cell.v % 1 && /[dy]/i.test(tokens.replace(/\[[^\]]*\]/g, ''))
+              ? 'yyyy-mm-dd hh:mm:ss.000'
+              : cell.z;
+          // Round the entire serial before SSF formats seconds, carrying into the next minute.
+          const millisecondsPerDay = 86_400_000;
+          const serial = Math.round(cell.v * millisecondsPerDay) / millisecondsPerDay;
+          cell.v = XLSX.SSF.format(format, serial, { date1904: date1904 && !duration });
           cell.t = 's';
         }
       }
