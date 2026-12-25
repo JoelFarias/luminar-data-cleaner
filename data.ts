@@ -31,8 +31,12 @@ export async function readFile(file: File): Promise<Sheet> {
   let matrix: Cell[][];
   if (/\.csv$/i.test(file.name)) {
     const text = await file.text();
+    // Ignore empty records only for delimiter detection, then keep them for the cleaning rules.
+    const sample = Papa.parse(text, { preview: 10, skipEmptyLines: true });
     // A final line terminator ends a record, without adding another empty one.
-    const parsed = Papa.parse<string[]>(text.replace(/(?:\r\n|\n|\r)$/, ''));
+    const parsed = Papa.parse<string[]>(text.replace(/(?:\r\n|\n|\r)$/, ''), {
+      delimiter: sample.meta.delimiter,
+    });
     if (parsed.errors.some((error) => error.code !== 'UndetectableDelimiter')) {
       throw new Error('Confira as aspas e os separadores do CSV e tente novamente.');
     }
