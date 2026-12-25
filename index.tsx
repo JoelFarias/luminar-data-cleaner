@@ -282,7 +282,7 @@ function Preview({ sheet, original }: { sheet: Sheet; original?: Sheet }) {
                 {rows.slice(start, start + 10).map((row, i) => (
                   <tr key={start + i}>
                     {row.map((cell, j) => (
-                      <td key={j}>{blank(cell) ? <em>Vazio</em> : cell}</td>
+                      <td key={j}>{blank(cell) ? <em>Vazio</em> : String(cell)}</td>
                     ))}
                   </tr>
                 ))}

@@ -1,9 +1,11 @@
 import Papa from 'papaparse';
 
+type Cell = string | number | boolean;
+
 export interface Sheet {
   name: string;
   headers: string[];
-  rows: string[][];
+  rows: Cell[][];
 }
 
 export interface Options {
@@ -22,11 +24,11 @@ export const defaults: Options = {
   value: '',
 };
 
-export const blank = (cell: string) => !cell.trim();
-const numeric = (value: string) => Number(value.trim().replace(',', '.'));
+export const blank = (cell: Cell) => typeof cell === 'string' && !cell.trim();
+const numeric = (value: Cell) => Number(String(value).trim().replace(',', '.'));
 
 export async function readFile(file: File): Promise<Sheet> {
-  let matrix: string[][];
+  let matrix: Cell[][];
   if (/\.csv$/i.test(file.name)) {
     const text = await file.text();
     // A final line terminator ends a record, without adding another empty one.
@@ -37,25 +39,29 @@ export async function readFile(file: File): Promise<Sheet> {
     matrix = parsed.data;
   } else if (/\.xlsx?$/i.test(file.name)) {
     try {
-      const XLSX = await import('xlsx');
-      const book = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
-      const rows = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[book.SheetNames[0]], {
+      const module = await import('xlsx');
+      const XLSX = 'default' in module ? (module.default as typeof module) : module;
+      const book = XLSX.read(await file.arrayBuffer(), { type: 'array', cellNF: true });
+      const sheet = book.Sheets[book.SheetNames[0]];
+      const date1904 = book.Workbook?.WBProps?.date1904;
+      // Format only temporal cells. Keep raw numbers for statistics and typed deduplication.
+      for (const address of Object.keys(sheet)) {
+        if (address.startsWith('!')) continue;
+        const cell = sheet[address];
+        if (cell.t === 'n' && cell.z && XLSX.SSF.is_date(cell.z)) {
+          const duration = /\[[hms]+\]/i.test(cell.z);
+          cell.v = XLSX.SSF.format(cell.z, cell.v, { date1904: date1904 && !duration });
+          cell.t = 's';
+        }
+      }
+      const rows = XLSX.utils.sheet_to_json<Cell[]>(sheet, {
         header: 1,
         defval: '',
         raw: true,
       });
-      matrix = rows.map((row) =>
-        row.map((cell) => {
-          if (!(cell instanceof Date)) return String(cell);
-          const local = new Date(cell.getTime() - cell.getTimezoneOffset() * 60000);
-          return local
-            .toISOString()
-            .replace(/T00:00:00\.000Z$/, '')
-            .replace(/Z$/, '');
-        }),
-      );
+      matrix = rows.map((row) => row.map((cell) => cell ?? ''));
       let width = matrix[0]?.length ?? 0;
-      while (width && matrix.every(row => blank(row[width - 1] ?? ''))) width--;
+      while (width && matrix.every((row) => blank(row[width - 1] ?? ''))) width--;
       for (const row of matrix) row.length = width;
     } catch {
       throw new Error('Não foi possível ler a primeira aba. Confira o arquivo Excel.');
@@ -63,7 +69,7 @@ export async function readFile(file: File): Promise<Sheet> {
   } else {
     throw new Error('Formato incompatível. Selecione um arquivo CSV, XLS ou XLSX.');
   }
-  const headers = matrix[0]?.map((cell) => cell.trim());
+  const headers = matrix[0]?.map((cell) => String(cell).trim());
   if (!headers?.length || !matrix.slice(1).some((row) => row.some((cell) => !blank(cell)))) {
     throw new Error('Inclua uma linha de cabeçalho e pelo menos uma linha de dados.');
   }
@@ -82,7 +88,7 @@ export async function readFile(file: File): Promise<Sheet> {
   return { name: file.name, headers, rows };
 }
 
-function unique(rows: string[][]) {
+function unique(rows: Cell[][]) {
   const seen = new Set<string>();
   return rows.filter((row) => {
     const key = JSON.stringify(row);
@@ -92,18 +98,19 @@ function unique(rows: string[][]) {
   });
 }
 
-function meanFill(rows: string[][], column: number) {
+function meanFill(rows: Cell[][], column: number) {
   const values = rows.map((row) => row[column]).filter((value) => !blank(value));
   if (!values.length) return '';
-  const sum = values.reduce((total, value) => total + numeric(value), 0);
+  const sum = values.reduce<number>((total, value) => total + numeric(value), 0);
   if (!Number.isFinite(sum)) return '';
   const mean = (sum / values.length).toFixed(2);
-  return values.some((value) => value.includes(',')) ? mean.replace('.', ',') : mean;
+  return values.some((value) => String(value).includes(',')) ? mean.replace('.', ',') : mean;
 }
 
 export function clean(sheet: Sheet, options: Options) {
   let rows = sheet.rows;
-  if (options.trim) rows = rows.map((row) => row.map((cell) => cell.trim()));
+  if (options.trim)
+    rows = rows.map((row) => row.map((cell) => (typeof cell === 'string' ? cell.trim() : cell)));
   if (options.empty) rows = rows.filter((row) => !row.every(blank));
   if (options.missing === 'remove') rows = rows.filter((row) => !row.some(blank));
   if (options.duplicates) rows = unique(rows);
@@ -120,11 +127,14 @@ export function clean(sheet: Sheet, options: Options) {
 }
 
 export function csv(sheet: Sheet) {
-  return '\uFEFF' + Papa.unparse([sheet.headers, ...sheet.rows], {
-    quotes: sheet.headers.length === 1,
-    // Preserve signed numeric values while exporting formula-like text as literals.
-    escapeFormulae: /^(?![+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?$)(?:[\t\r\n]|\s*[=+@-])/u,
-  });
+  return (
+    '\uFEFF' +
+    Papa.unparse([sheet.headers, ...sheet.rows], {
+      quotes: sheet.headers.length === 1,
+      // Preserve signed numeric values while exporting formula-like text as literals.
+      escapeFormulae: /^(?![+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?$)(?:[\t\r\n]|\s*[=+@-])/u,
+    })
+  );
 }
 
 export function stats({ headers, rows }: Sheet) {
@@ -132,7 +142,7 @@ export function stats({ headers, rows }: Sheet) {
     const values = rows.map((row) => row[index]).filter((value) => !blank(value));
     if (!values.length) return 'Vazio';
     if (values.every((value) => Number.isFinite(numeric(value)))) return 'Número';
-    if (values.every((value) => /^\d{1,4}[-/]\d{1,2}[-/]\d{1,4}/.test(value))) return 'Data';
+    if (values.every((value) => /^\d{1,4}[-/]\d{1,2}[-/]\d{1,4}/.test(String(value)))) return 'Data';
     return 'Texto';
   });
   return {
@@ -142,8 +152,8 @@ export function stats({ headers, rows }: Sheet) {
   };
 }
 
-export function distribution(rows: string[][], column: number, type: string) {
-  const values = rows.map((row) => row[column]).filter((value) => !blank(value));
+export function distribution(rows: Cell[][], column: number, type: string) {
+  const values = rows.map((row) => String(row[column])).filter((value) => !blank(value));
   const frequencies = new Map<string, number>();
   for (const value of values) frequencies.set(value, (frequencies.get(value) ?? 0) + 1);
   const details = {
