@@ -28,7 +28,9 @@ const numeric = (value: string) => Number(value.trim().replace(',', '.'));
 export async function readFile(file: File): Promise<Sheet> {
   let matrix: string[][];
   if (/\.csv$/i.test(file.name)) {
-    const parsed = Papa.parse<string[]>(await file.text(), { skipEmptyLines: true });
+    const text = await file.text();
+    // A final line terminator ends a record, without adding another empty one.
+    const parsed = Papa.parse<string[]>(text.replace(/(?:\r\n|\n|\r)$/, ''));
     if (parsed.errors.some((error) => error.code !== 'UndetectableDelimiter')) {
       throw new Error('Confira as aspas e os separadores do CSV e tente novamente.');
     }
@@ -115,7 +117,9 @@ export function clean(sheet: Sheet, options: Options) {
 }
 
 export function csv(sheet: Sheet) {
-  return '\uFEFF' + Papa.unparse([sheet.headers, ...sheet.rows]);
+  return '\uFEFF' + Papa.unparse([sheet.headers, ...sheet.rows], {
+    quotes: sheet.headers.length === 1,
+  });
 }
 
 export function stats({ headers, rows }: Sheet) {
