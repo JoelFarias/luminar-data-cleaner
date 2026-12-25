@@ -54,6 +54,9 @@ export async function readFile(file: File): Promise<Sheet> {
             .replace(/Z$/, '');
         }),
       );
+      let width = matrix[0]?.length ?? 0;
+      while (width && matrix.every(row => blank(row[width - 1] ?? ''))) width--;
+      for (const row of matrix) row.length = width;
     } catch {
       throw new Error('Não foi possível ler a primeira aba. Confira o arquivo Excel.');
     }
